@@ -1,0 +1,21 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Build / Dependencies
+node_modules/
+dist/
+build/
+target/
+__pycache__/
+*.pyc
+
+# Environment / Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
