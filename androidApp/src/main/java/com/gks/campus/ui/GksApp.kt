@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -186,6 +189,7 @@ fun GksApp(vm: AppViewModel) {
 private fun MainShell(state: AppUiState, vm: AppViewModel, lastContentTab: Int) {
     val chromeBackdrop = rememberLayerBackdrop()
     val auroraBackdrop = rememberLayerBackdrop()
+    val layoutDirection = LocalLayoutDirection.current
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
@@ -218,8 +222,18 @@ private fun MainShell(state: AppUiState, vm: AppViewModel, lastContentTab: Int) 
             Box(modifier = Modifier.fillMaxSize().layerBackdrop(auroraBackdrop)) {
                 GksAuroraBackground()
             }
-            CompositionLocalProvider(LocalGlassBackdrop provides auroraBackdrop) {
-                Box(modifier = Modifier.fillMaxSize().padding(padding).padding(bottom = 80.dp)) {
+            // 底栏悬浮在内容之上：内容不让出底部，由滚动容器追加 LocalBottomBarInset，滚动时才能从玻璃下方穿过。
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides auroraBackdrop,
+                LocalBottomBarInset provides padding.calculateBottomPadding(),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(
+                        start = padding.calculateStartPadding(layoutDirection),
+                        top = padding.calculateTopPadding(),
+                        end = padding.calculateEndPadding(layoutDirection),
+                    ),
+                ) {
                     when (state.selectedTab) {
                         0 -> HomeScreen(
                             state = state,

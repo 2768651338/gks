@@ -14,14 +14,27 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.jsoup.Jsoup
 
 class ConsentDeniedException : Exception("授权回执无效、已使用或已过期，请重新确认")
 class NotLoggedInException : Exception("尚未连接教务，请先授权登录")
 class JwcNetworkException(message: String) : Exception(message)
+
+private data class PscjTask(
+    val index: Int,
+    val xs0101id: String,
+    val jx0404id: String,
+    val cj0708id: String,
+    val zcj: String,
+)
 
 data class GatewayResult(
     val timetable: TimetableSnapshot? = null,
@@ -48,6 +61,13 @@ class AcademicGateway(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val pscjClient = client.newBuilder()
+        .callTimeout(PSCJ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .connectTimeout(PSCJ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(PSCJ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(PSCJ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     fun execute(proposal: OperationProposal, receipt: ConsentReceipt): GatewayResult {
@@ -261,8 +281,9 @@ class AcademicGateway(
                     "kcsx" to "",
                     "xsfs" to "all",
                     "sfxsbcxq" to "1",
+                    "isXsckpscj" to "1",
                     "pageNum" to page.toString(),
-                    "pageSize" to PAGE_SIZE.toString(),
+                    "pageSize" to GRADE_PAGE_SIZE.toString(),
                 ),
                 referer = "/jsxsd/kscj/cjcx_frm",
             )
@@ -272,7 +293,111 @@ class AcademicGateway(
             if (counts.second == 0 || pages.sumOf { rowCount(it) } >= total) break
             page++
         }
-        return JwcParsers.parseGrades(form, pages, System.currentTimeMillis())
+        val snapshot = JwcParsers.parseGrades(form, pages, System.currentTimeMillis())
+        return enrichGradeDetails(cookie, snapshot)
+    }
+
+    /** 逐门补查成绩构成：最多 8 并发，每批共享 15 秒截止，单门缺失/超时不影响整份成绩列表。 */
+    private fun enrichGradeDetails(cookie: String, snapshot: GradesSnapshot): GradesSnapshot {
+        val tasks = snapshot.items.mapIndexedNotNull { index, item ->
+            val xs0101id = item.xs0101id?.trim().orEmpty()
+            val jx0404id = item.jx0404id?.trim().orEmpty()
+            val cj0708id = item.cj0708id?.trim().orEmpty()
+            val zcj = item.zcjRaw?.trim().orEmpty()
+            if (xs0101id.isEmpty() || jx0404id.isEmpty() || cj0708id.isEmpty() || zcj.isEmpty()) {
+                null
+            } else {
+                PscjTask(index, xs0101id, jx0404id, cj0708id, zcj)
+            }
+        }
+        if (tasks.isEmpty()) {
+            Log.i(TAG, "pscj_detail_done eligible=0 skipped=${snapshot.items.size} success=0 failed=0 timedOut=0")
+            return snapshot
+        }
+        val updated = snapshot.items.toMutableList()
+        val skipped = snapshot.items.size - tasks.size
+        val startedAt = System.currentTimeMillis()
+        val startedNanos = System.nanoTime()
+        var success = 0
+        var failed = 0
+        var timedOut = 0
+        val poolSize = minOf(PSCJ_MAX_CONCURRENCY, tasks.size)
+        val executor = Executors.newFixedThreadPool(poolSize) { runnable ->
+            Thread(runnable, "gks-pscj-detail").apply { isDaemon = true }
+        }
+        try {
+            var offset = 0
+            while (offset < tasks.size) {
+                val batch = tasks.subList(offset, minOf(offset + PSCJ_MAX_CONCURRENCY, tasks.size))
+                val futures = batch.map { task ->
+                    executor.submit(Callable { fetchPscjDetail(cookie, task) })
+                }
+                val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(PSCJ_TIMEOUT_SECONDS)
+                for ((batchIndex, future) in futures.withIndex()) {
+                    val task = batch[batchIndex]
+                    try {
+                        val remainingNanos = maxOf(0L, deadlineNanos - System.nanoTime())
+                        val detail = future.get(remainingNanos, TimeUnit.NANOSECONDS)
+                        if (detail != null) {
+                            updated[task.index] = JwcParsers.mergePscjDetail(updated[task.index], detail)
+                            success++
+                        } else {
+                            failed++
+                            Log.w(TAG, "pscj_detail_missing index=${task.index}")
+                        }
+                    } catch (_: TimeoutException) {
+                        future.cancel(true)
+                        failed++
+                        timedOut++
+                        Log.w(TAG, "pscj_detail_timeout index=${task.index} timeoutSeconds=$PSCJ_TIMEOUT_SECONDS")
+                    } catch (e: ExecutionException) {
+                        failed++
+                        Log.w(TAG, "pscj_detail_failed index=${task.index} type=${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}")
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        futures.forEach { it.cancel(true) }
+                        val remainingCount = tasks.size - (offset + batchIndex)
+                        failed += remainingCount
+                        Log.w(TAG, "pscj_detail_interrupted remaining=$remainingCount")
+                        return snapshot.copy(items = updated)
+                    }
+                }
+                offset += batch.size
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+        Log.i(
+            TAG,
+            "pscj_detail_done eligible=${tasks.size} skipped=$skipped success=$success failed=$failed " +
+                "timedOut=$timedOut elapsedMs=${(System.nanoTime() - startedNanos) / 1_000_000} startedAt=$startedAt",
+        )
+        return snapshot.copy(items = updated)
+    }
+
+    private fun fetchPscjDetail(cookie: String, task: PscjTask): PscjDetail? {
+        return try {
+            validatePath(PSCJ_PATH)
+            val url = (JwcActions.ORIGIN + PSCJ_PATH).toHttpUrl().newBuilder()
+                .addQueryParameter("xs0101id", task.xs0101id)
+                .addQueryParameter("jx0404id", task.jx0404id)
+                .addQueryParameter("cj0708id", task.cj0708id)
+                .addQueryParameter("zcj", task.zcj)
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Cookie", cookie)
+                .header("User-Agent", READ_USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Referer", JwcActions.ORIGIN + "/jsxsd/kscj/cjcx_list")
+                .get()
+                .build()
+            val html = executeRequest(request, PSCJ_PATH, pscjClient)
+            JwcParsers.parsePscjDetail(html)
+        } catch (_: Exception) {
+            // 单门课程超时、网络错误或解析失败都只记为该门明细缺失，不影响成绩列表返回。
+            null
+        }
     }
 
     private fun readExams(cookie: String, proposal: OperationProposal): ExamsSnapshot {
@@ -288,7 +413,7 @@ class AcademicGateway(
                     "xnxqid" to info.selectedTerm,
                     "xqlb" to info.xqlb,
                     "pageNum" to page.toString(),
-                    "pageSize" to PAGE_SIZE.toString(),
+                    "pageSize" to EXAM_PAGE_SIZE.toString(),
                 ),
                 referer = "/jsxsd/xsks/xsksap_query",
             )
@@ -375,12 +500,12 @@ class AcademicGateway(
         return executeRequest(request, path)
     }
 
-    private fun executeRequest(request: Request, path: String): String {
+    private fun executeRequest(request: Request, path: String, httpClient: OkHttpClient = client): String {
         if (request.url.host != JwcActions.HOST || request.url.scheme != "https") {
             throw JwcParseException("拒绝非教务 HTTPS 目标")
         }
         val response = try {
-            client.newCall(request).execute()
+            httpClient.newCall(request).execute()
         } catch (e: IOException) {
             throw JwcNetworkException("连接教务失败，请检查网络后重新授权。未自动重试。")
         }
@@ -424,8 +549,12 @@ class AcademicGateway(
 
     companion object {
         private const val TAG = "GksGateway"
-        private const val PAGE_SIZE = 100
+        private const val GRADE_PAGE_SIZE = 200
+        private const val EXAM_PAGE_SIZE = 100
         private const val MAX_PAGES = 5
+        private const val PSCJ_PATH = "/jsxsd/kscj/pscj_list.do"
+        private const val PSCJ_MAX_CONCURRENCY = 8
+        private const val PSCJ_TIMEOUT_SECONDS = 15L
         // The jsxsd desktop table templates are only returned to the desktop UA. Login has
         // already been verified with its mobile UA and keeps USER_AGENT below.
         private const val READ_USER_AGENT = "Mozilla/5.0"

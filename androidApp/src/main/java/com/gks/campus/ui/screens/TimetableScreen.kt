@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.gks.campus.AppUiState
 import com.gks.campus.academic.JwcActions
 import com.gks.campus.core.WeekRules
+import com.gks.campus.ui.LocalBottomBarInset
 import com.gks.campus.ui.components.DataStamp
 import com.gks.campus.ui.components.EmptyBlock
 import com.gks.campus.ui.components.GksCard
@@ -60,7 +61,7 @@ fun TimetableScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +24,12 @@ import com.haooz.softglass.backdrop.backdrops.rememberLayerBackdrop
  * 没有采样源（如独立预览）时，[GksCard] 会退化为普通表面。
  */
 val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
+
+/**
+ * 悬浮底栏叠在内容之上时，滚动容器需要追加的底部 contentPadding（底栏槽位实际高度）。
+ * 它只让列表末端能滚出底栏，不裁掉滚动视口，页面内容才能从玻璃下方穿过并被底栏采样。
+ */
+val LocalBottomBarInset = compositionLocalOf { 0.dp }
 
 /**
  * 极光流体壁纸：冷蓝、青绿、紫罗兰与暖杏光斑叠在冷白/墨蓝底上，作为全应用液态玻璃的采样背景。

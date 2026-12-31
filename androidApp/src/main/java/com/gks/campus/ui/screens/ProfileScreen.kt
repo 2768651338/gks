@@ -32,6 +32,7 @@ import com.gks.campus.academic.JwcActions
 import com.gks.campus.core.AuditEntry
 import com.gks.campus.core.Formatters
 import com.gks.campus.remote.RemoteAnnouncement
+import com.gks.campus.ui.LocalBottomBarInset
 import com.gks.campus.ui.components.DataStamp
 import com.gks.campus.ui.components.GksCard
 import com.gks.campus.ui.components.Pill
@@ -68,7 +69,7 @@ fun ProfileScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 34.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 34.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {

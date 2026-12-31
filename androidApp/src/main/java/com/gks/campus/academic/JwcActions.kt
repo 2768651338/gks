@@ -115,13 +115,14 @@ object JwcActions {
         READ_GRADES -> OperationProposal(
             actionId = actionId,
             title = "查询全部学期成绩",
-            purpose = "读取课程成绩查询页与全部学期成绩列表，在本机解析并刷新学业页。只读，不导出、不打印。",
+            purpose = "读取课程成绩查询页、全部学期成绩列表，并逐门补查成绩构成明细，在本机解析并刷新学业页。只读，不导出、不打印。",
             steps = listOf(
                 step("GET", "/jsxsd/kscj/cjcx_frm", "读取成绩查询页与学期选项"),
-                step("POST", "/jsxsd/kscj/cjcx_list", "按全部学期、全部课程读取成绩；每页100条，按需续页（最多5次）"),
+                step("POST", "/jsxsd/kscj/cjcx_list", "按全部学期、全部课程读取成绩并勾选返回平时分字段；每页200条，按需续页（最多5次）"),
+                step("GET", "/jsxsd/kscj/pscj_list.do", "逐门补查成绩构成（最多8门并发、每门最多等待15秒；缺参数或总成绩为空则跳过）"),
             ),
-            receives = "课程名称、课程号、学分、成绩、绩点、考核方式、开课学期与官方汇总",
-            storesLocally = "加密保存成绩快照和官方汇总",
+            receives = "课程名称、课程号、学分、成绩、绩点、考核方式、开课学期、官方汇总，以及各门课的期末/平时/实践成绩与占比",
+            storesLocally = "加密保存成绩快照、成绩构成明细和官方汇总",
         )
 
         READ_EXAMS -> OperationProposal(

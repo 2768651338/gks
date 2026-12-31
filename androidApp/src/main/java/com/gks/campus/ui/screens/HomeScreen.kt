@@ -37,6 +37,7 @@ import com.gks.campus.core.TimetableEntry
 import com.gks.campus.core.WeekRules
 import com.gks.campus.remote.RemoteAnnouncement
 import com.gks.campus.remote.UpdateManifest
+import com.gks.campus.ui.LocalBottomBarInset
 import com.gks.campus.ui.components.BrandMark
 import com.gks.campus.ui.components.DataStamp
 import com.gks.campus.ui.components.EmptyBlock
@@ -84,7 +85,7 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { HomeHero(state, greeting, today, week?.label, onRequestAction) }

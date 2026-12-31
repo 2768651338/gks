@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,7 @@ import com.gks.campus.core.GradeItem
 import com.gks.campus.core.NoticeItem
 import com.gks.campus.core.ProfileField
 import com.gks.campus.core.WeekRules
+import com.gks.campus.ui.LocalBottomBarInset
 import com.gks.campus.ui.components.DataStamp
 import com.gks.campus.ui.components.EmptyBlock
 import com.gks.campus.ui.components.GksCard
@@ -54,6 +57,26 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val subItems = listOf("grades" to "成绩", "exams" to "考试", "profile" to "学籍", "notices" to "通知", "calendar" to "校历")
+
+private data class GradeBreakdownRow(
+    val key: String,
+    val label: String,
+    val value: String,
+    val ratio: String,
+)
+
+private fun gradeBreakdownRows(item: GradeItem): List<GradeBreakdownRow> {
+    fun row(key: String, label: String, value: String?, ratio: String?): GradeBreakdownRow? {
+        val score = value?.trim().orEmpty()
+        if (score.isEmpty()) return null
+        return GradeBreakdownRow(key, label, score, ratio?.trim().orEmpty())
+    }
+    return listOfNotNull(
+        row("finalExamScore", "期末成绩", item.finalExamScore, item.finalExamRatio),
+        row("regularScore", "平时成绩", item.regularScore, item.regularRatio),
+        row("practiceScore", "实践成绩", item.practiceScore, item.practiceRatio),
+    )
+}
 
 @Composable
 fun AcademicScreen(
@@ -133,7 +156,7 @@ private fun GradesView(state: AppUiState, onRequestAction: (String) -> Unit) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
@@ -200,7 +223,10 @@ private fun GradesView(state: AppUiState, onRequestAction: (String) -> Unit) {
             }
         }
         item {
-            SmallMeta("显示 ${filtered.size} 门课程（官方共 ${snapshot.items.size} 条，含补考、重修等原始记录）。成绩以教务原始记录为准。")
+            SmallMeta(
+                "显示 ${filtered.size} 门课程（官方共 ${snapshot.items.size} 条，含补考、重修等原始记录）。点击课程卡片可展开期末、平时、实践成绩及占比；成绩以教务原始记录为准。",
+                maxLines = 4,
+            )
         }
         if (filtered.isEmpty()) {
             item {
@@ -231,13 +257,33 @@ private fun StatBlock(label: String, value: String, modifier: Modifier = Modifie
 
 @Composable
 private fun GradeCard(item: GradeItem) {
+    var expanded by rememberSaveable(
+        item.term,
+        item.courseName,
+        item.score,
+        item.examType,
+        item.finalExamScore,
+        item.regularScore,
+        item.practiceScore,
+    ) { mutableStateOf(false) }
+    val breakdown = remember(
+        item.finalExamScore,
+        item.finalExamRatio,
+        item.regularScore,
+        item.regularRatio,
+        item.practiceScore,
+        item.practiceRatio,
+    ) { gradeBreakdownRows(item) }
     val scoreColor = when (Formatters.gradeTone(item.score)) {
         3 -> NexioTheme.colorScheme.primary
         2 -> NexioTheme.colorScheme.primary
         1 -> NexioTheme.colorScheme.onTertiaryContainer
         else -> if (item.score.toDoubleOrNull() != null) NexioTheme.colorScheme.error else NexioTheme.colorScheme.onSurfaceSecondary
     }
-    GksCard {
+    GksCard(
+        modifier = Modifier.semantics { stateDescription = if (expanded) "成绩构成已展开" else "成绩构成已收起" },
+        onClick = { expanded = !expanded },
+    ) {
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -268,6 +314,38 @@ private fun GradeCard(item: GradeItem) {
                     fontWeight = FontWeight.SemiBold,
                 )
                 SmallMeta(if (item.score.toDoubleOrNull() != null) "成绩" else "官方成绩", color = NexioTheme.colorScheme.onSurfaceVariantSummary)
+                Spacer(Modifier.height(5.dp))
+                SmallMeta(
+                    if (expanded) "收起明细" else if (breakdown.isEmpty()) "暂无明细" else "查看明细",
+                    color = if (breakdown.isEmpty()) NexioTheme.colorScheme.onSurfaceVariantSummary else NexioTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (expanded) {
+            Spacer(Modifier.height(12.dp))
+            SoftDivider()
+            Spacer(Modifier.height(12.dp))
+            if (breakdown.isEmpty()) {
+                SmallMeta(
+                    "暂未获取到成绩构成明细；该课程可能缺少必要查询参数、总成绩为空，或本次补查超时/解析失败。",
+                    color = NexioTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 4,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (detail in breakdown) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            SmallMeta(detail.label, modifier = Modifier.weight(1f), maxLines = 1)
+                            NexioText(
+                                text = if (detail.ratio.isEmpty()) detail.value else "${detail.value}（${detail.ratio}）",
+                                color = NexioTheme.colorScheme.onSurfaceContainer,
+                                style = NexioTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -282,7 +360,7 @@ private fun ExamsView(state: AppUiState, onRequestAction: (String) -> Unit) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SubHeader(if (busy) "正在查询考试…" else "考试安排", busy) { update() } }
@@ -377,7 +455,7 @@ private fun ProfileView(state: AppUiState, onRequestAction: (String) -> Unit) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SubHeader(if (busy) "正在读取学籍…" else "学籍信息", busy) { update() } }
@@ -467,7 +545,7 @@ private fun NoticesView(state: AppUiState, onRequestAction: (String) -> Unit) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SubHeader(if (busy) "正在读取公告…" else "已收公告", busy) { update() } }
@@ -545,7 +623,7 @@ private fun CalendarView(state: AppUiState, onRequestAction: (String) -> Unit) {
     val current = remember(snapshot, today) { WeekRules.currentWeek(snapshot, today) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 30.dp + LocalBottomBarInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SubHeader(if (busy) "正在读取教学周历…" else "教学周历", busy) { update() } }

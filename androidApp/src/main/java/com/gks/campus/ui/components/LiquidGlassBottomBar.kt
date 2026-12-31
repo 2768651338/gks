@@ -248,18 +248,21 @@ fun LiquidGlassBottomBar(
         val recordKey = remember(currentIndex, isLightTheme, glassBlur, glassEffectsOn) {
             listOf(currentIndex, isLightTheme, glassBlur, glassEffectsOn)
         }
-        val recordProbe = remember { FloatArray(4) }
+        // 页面内容现在会从玻璃下方滚过：采样源内容版本变化时，底栏录制副本和选中滑块也必须同步重录，静止时保持不重录。
+        val recordProbe = remember { FloatArray(5) }
         val mustRecord: () -> Boolean = {
             val p = recordProbe
             val value = dampedDragAnimation.value
             val press = dampedDragAnimation.pressProgress
             val highlight = interactiveHighlight.pressProgress
             val offset = panelOffset
-            val changed = value != p[0] || press != p[1] || highlight != p[2] || offset != p[3]
+            val sourceVersion = backdrop.contentVersion
+            val changed = value != p[0] || press != p[1] || highlight != p[2] || offset != p[3] || sourceVersion != p[4].toInt()
             p[0] = value
             p[1] = press
             p[2] = highlight
             p[3] = offset
+            p[4] = sourceVersion.toFloat()
             changed
         }
 

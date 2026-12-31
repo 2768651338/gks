@@ -36,6 +36,18 @@ data class GradeItem(
     val courseType: String = "",
     val courseCategory: String = "",
     val studyHours: String = "",
+    // 成绩构成明细由 pscj_list.do 返回；空值表示该门课明细缺失，不影响课程与总分展示。
+    val finalExamScore: String? = null,
+    val finalExamRatio: String? = null,
+    val regularScore: String? = null,
+    val regularRatio: String? = null,
+    val practiceScore: String? = null,
+    val practiceRatio: String? = null,
+    // 以下为补查成绩构成所需的教务原始字段，随快照加密保存在本机，不直接展示。
+    val xs0101id: String? = null,
+    val jx0404id: String? = null,
+    val cj0708id: String? = null,
+    val zcjRaw: String? = null,
 )
 
 data class GradesSnapshot(

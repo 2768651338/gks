@@ -26,6 +26,15 @@ import org.jsoup.nodes.Element
 class JwcParseException(message: String) : Exception(message)
 class JwcSessionExpiredException : Exception("教务会话已过期，请重新授权登录")
 
+data class PscjDetail(
+    val finalExamScore: String = "",
+    val finalExamRatio: String = "",
+    val regularScore: String = "",
+    val regularRatio: String = "",
+    val practiceScore: String = "",
+    val practiceRatio: String = "",
+)
+
 object JwcParsers {
     private val cleanSpace = Regex("\\s+")
 
@@ -277,6 +286,10 @@ object JwcParsers {
                     courseType = jstr(row, "kcsx"),
                     courseCategory = jstr(row, "kcxzmc"),
                     studyHours = jstr(row, "zxs"),
+                    xs0101id = jstr(row, "xs0101id").ifEmpty { null },
+                    jx0404id = jstr(row, "jx0404id").ifEmpty { null },
+                    cj0708id = jstr(row, "cj0708id").ifEmpty { null },
+                    zcjRaw = jstr(row, "zcj").ifEmpty { null },
                 )
             }
         }
@@ -288,6 +301,63 @@ object JwcParsers {
             totalCount = totalCount.coerceAtLeast(items.size),
             fetchedAt = fetchedAt,
         )
+    }
+
+    /** 解析 pscj_list.do 返回的 HTML：取 let arr = [...] 的第一个对象，cjxm1/2/3 依次为期末/平时/实践。 */
+    fun parsePscjDetail(html: String): PscjDetail? {
+        val literal = extractPscjArrayLiteral(html) ?: return null
+        val parsed = runCatching { JsonParser.parseString(literal) }.getOrNull() ?: return null
+        if (!parsed.isJsonArray) return null
+        val arr = parsed.asJsonArray
+        if (arr.size() == 0 || !arr.get(0).isJsonObject) return null
+        val row = arr.get(0).asJsonObject
+        return PscjDetail(
+            finalExamScore = jstr(row, "cjxm1"),
+            finalExamRatio = jstr(row, "cjxm1bl"),
+            regularScore = jstr(row, "cjxm2"),
+            regularRatio = jstr(row, "cjxm2bl"),
+            practiceScore = jstr(row, "cjxm3"),
+            practiceRatio = jstr(row, "cjxm3bl"),
+        )
+    }
+
+    fun mergePscjDetail(item: GradeItem, detail: PscjDetail): GradeItem = item.copy(
+        finalExamScore = detail.finalExamScore.ifBlank { item.finalExamScore },
+        finalExamRatio = detail.finalExamRatio.ifBlank { item.finalExamRatio },
+        regularScore = detail.regularScore.ifBlank { item.regularScore },
+        regularRatio = detail.regularRatio.ifBlank { item.regularRatio },
+        practiceScore = detail.practiceScore.ifBlank { item.practiceScore },
+        practiceRatio = detail.practiceRatio.ifBlank { item.practiceRatio },
+    )
+
+    private fun extractPscjArrayLiteral(html: String): String? {
+        val match = Regex("""\blet\s+arr\s*=\s*""").find(html) ?: return null
+        val begin = match.range.last + 1
+        if (begin >= html.length || html[begin] != '[') return null
+        var depth = 0
+        var quote: Char? = null
+        var escaped = false
+        for (i in begin until html.length) {
+            val ch = html[i]
+            if (quote != null) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == quote -> quote = null
+                }
+                continue
+            }
+            when (ch) {
+                '"', '\'' -> quote = ch
+                '[' -> depth++
+                ']' -> {
+                    depth--
+                    if (depth == 0) return html.substring(begin, i + 1)
+                    if (depth < 0) return null
+                }
+            }
+        }
+        return null
     }
 
     // ── 考试 ─────────────────────────────────────────────────────────────────
