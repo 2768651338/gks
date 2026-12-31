@@ -19,3 +19,15 @@ __pycache__/
 !.env.example
 *.pem
 *.key
+
+# Android / Gradle
+.gradle/
+.kotlin/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+signing/
+output/
+captures/
+*.apk
